@@ -59,8 +59,10 @@ temperatures.
 The dashboard polls the DAQ from the application host. After a network read
 failure, the hardware wrapper releases a stale device handle and retries
 connection on a later poll; failed connection attempts are throttled to once
-every five seconds. A failed connection's driver error is shown in the
-dashboard alert so the network or device can be diagnosed.
+every five seconds. DAQ discovery uses a one-second timeout rather than
+waiting indefinitely, so an unplugged device should not leave the dashboard
+request stuck during reconnection. A failed connection's driver error is shown
+in the dashboard alert so the network or device can be diagnosed.
 
 For the live deployment:
 
@@ -89,6 +91,7 @@ the graph may still contain earlier samples.
 | Cannot connect by IP | `DEVICE_IP`, firewall, network route |
 | Docker has no live data | Container may not have host MCC driver/device access |
 | Dashboard stays connected after unplugging | Check the dashboard alert and host-side hardware test; verify the running app includes stale-handle recovery |
+| NGINX shows a gateway error during DAQ recovery | Check whether the dashboard service is still running and inspect its logs; discovery retries are bounded, but a driver or service failure can still interrupt the upstream app |
 
 ## References
 

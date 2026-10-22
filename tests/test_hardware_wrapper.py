@@ -139,6 +139,7 @@ def test_read_channels_returns_none_on_all_errors(monkeypatch):
     temps = device.read_channels([0, 1, 2])
 
     assert temps == [None, None, None]
+    assert device.connected is False
     assert "all hardware channel reads failed" in device.last_error.lower()
 
 
@@ -173,7 +174,7 @@ def test_connect_uses_vendor_descriptor_without_raw_socket_probe(monkeypatch):
     )
 
     assert device.connect() is False
-    assert descriptor_calls == [("169.254.69.179", 54211, "eth0")]
+    assert descriptor_calls == [("169.254.69.179", 54211, "eth0", 1.0)]
     assert device.connected is False
     assert "could not connect" in device.last_error.lower()
 

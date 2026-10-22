@@ -89,7 +89,8 @@ class MCCThermocouple:
             desc = ul.get_net_daq_device_descriptor(
                 self.device_ip,
                 self.port,
-                self.interface_name
+                self.interface_name,
+                self.connection_timeout,
             )
 
             self.device = ul.DaqDevice(desc)
@@ -239,9 +240,7 @@ class MCCThermocouple:
                 all_channels_failed and open_connection_failures == failures
             )
             if transport_failed or (
-                not _LEGACY_UL
-                and all_channels_failed
-                and not all_failures_are_open_connections
+                all_channels_failed and not all_failures_are_open_connections
             ):
                 self._discard_connection()
 
