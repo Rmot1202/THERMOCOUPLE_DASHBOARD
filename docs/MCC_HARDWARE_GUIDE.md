@@ -54,6 +54,32 @@ If the MCC library or hardware connection is unavailable, the dashboard logs a
 warning and leaves live readings blank. It does not generate fake
 temperatures.
 
+## Reconnection and stale readings
+
+The dashboard polls the DAQ from the application host. After a network read
+failure, the hardware wrapper releases a stale device handle and retries
+connection on a later poll; failed connection attempts are throttled to once
+every five seconds. A failed connection's driver error is shown in the
+dashboard alert so the network or device can be diagnosed.
+
+For the live deployment:
+
+1. Keep the DAQ powered and connect it by Ethernet to the same network interface
+   used by the dashboard host.
+2. Confirm `DEVICE_IP` in `appilcation/config.py` is the DAQ's current address
+   and that the host has a route to it on the correct interface.
+3. Run `python tests/test_hardware.py` on the dashboard host. Resolve connection
+   errors here before troubleshooting the browser or chart.
+4. Run one dashboard process/worker per physical DAQ. Multiple web workers can
+   open competing hardware connections.
+5. If using Docker, verify that the container can reach the DAQ through the
+   host's Ethernet interface; host-only hardware access does not imply
+   container network access.
+
+An unplugged DAQ cannot provide new measurements. The dashboard should show
+blank live values and a disconnected/error status until the link is restored;
+the graph may still contain earlier samples.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -62,6 +88,7 @@ temperatures.
 | Wrong readings | Thermocouple wiring and channel assignment |
 | Cannot connect by IP | `DEVICE_IP`, firewall, network route |
 | Docker has no live data | Container may not have host MCC driver/device access |
+| Dashboard stays connected after unplugging | Check the dashboard alert and host-side hardware test; verify the running app includes stale-handle recovery |
 
 ## References
 

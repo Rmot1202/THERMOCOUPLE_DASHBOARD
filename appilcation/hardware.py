@@ -198,13 +198,15 @@ class MCCThermocouple:
             self.connect()
 
         if not self.connected or (not _LEGACY_UL and (self.device is None or self.ai_device is None)):
-            self.last_error = "DAQ is not connected."
+            if not self.last_error:
+                self.last_error = "DAQ is not connected."
             self._log_once(self.last_error)
             return [None] * len(channels)
 
         try:
             readings = []
             failures = 0
+            open_connection_failures = 0
             failure_messages = []
             transport_failed = False
 
@@ -213,9 +215,14 @@ class MCCThermocouple:
                     readings.append(self._read_hardware_channel(ch))
                 except _UL_EXCEPTION as ch_error:
                     transport_failed = transport_failed or self._is_transport_error(ch_error)
-                    if ch_error.error_code == ul.ULError.OPEN_CONNECTION:
+                    if getattr(ch_error, "error_code", None) == getattr(
+                        getattr(ul, "ULError", None),
+                        "OPEN_CONNECTION",
+                        object(),
+                    ):
                         readings.append(None)
                         failures += 1
+                        open_connection_failures += 1
                         failure_messages.append(f"ch{ch}: Open Connection")
                     else:
                         readings.append(None)
@@ -227,7 +234,15 @@ class MCCThermocouple:
                     failures += 1
                     failure_messages.append(f"ch{ch}: {ch_error}")
 
-            if transport_failed:
+            all_channels_failed = bool(channels) and failures == len(channels)
+            all_failures_are_open_connections = (
+                all_channels_failed and open_connection_failures == failures
+            )
+            if transport_failed or (
+                not _LEGACY_UL
+                and all_channels_failed
+                and not all_failures_are_open_connections
+            ):
                 self._discard_connection()
 
             if any(v is not None for v in readings):
