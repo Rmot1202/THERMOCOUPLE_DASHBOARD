@@ -21,6 +21,7 @@ class MCCThermocouple:
         self._last_logged_error = None
         self.ever_had_real_data = False
         self.last_real_data_ts = None
+        self._next_retry = 0.0
 
         self.scale = ul.TempScale.CELSIUS if ul else None
         self.thermocouple_type = ul.TcType.R if ul else None
@@ -47,6 +48,24 @@ class MCCThermocouple:
         self.ever_had_real_data = True
         self.last_real_data_ts = time.time()
         self.simulation_mode = False
+
+    def _drop_link(self, reason):
+        try:
+            if self.device is not None:
+                try:
+                    self.device.disconnect()
+                except Exception:
+                    pass
+                try:
+                    self.device.release()
+                except Exception:
+                    pass
+        finally:
+            self.device = None
+            self.ai_device = None
+            self.connected = False
+            self.last_error = reason
+            self._log_once(reason)
 
     def connect(self):
         if ul is None:
@@ -91,12 +110,8 @@ class MCCThermocouple:
             return True
 
         except Exception as e:
-            self.last_error = f"Could not connect to MCC device: {e}"
-            self._log_once(self.last_error)
-            self.connected = False
-            self.simulation_mode = True
-            self.device = None
-            self.ai_device = None
+            self._drop_link(f"Could not connect to MCC device: {e}")
+            self.simulation_mode = not self.ever_had_real_data
             return False
 
     def disconnect(self):
@@ -124,10 +139,15 @@ class MCCThermocouple:
         if channels is None:
             channels = [0, 1, 2, 3, 4, 5, 6, 7]
 
-        if not self.connected or self.device is None or self.ai_device is None:
-            self.connect()
+        if not self.connected:
+            if time.time() >= self._next_retry:
+                if not self.connect():
+                    self._next_retry = time.time() + 3.0
 
         if not self.connected or self.device is None or self.ai_device is None:
+            if self.ever_had_real_data:
+                self.simulation_mode = False
+                return [None] * len(channels)
             self.simulation_mode = True
             self.last_error = "Hardware/library unavailable; using simulated data."
             self._log_once(self.last_error)
@@ -142,13 +162,11 @@ class MCCThermocouple:
                 try:
                     readings.append(self._read_hardware_channel(ch))
                 except ul.ULException as ch_error:
+                    readings.append(None)
+                    failures += 1
                     if ch_error.error_code == ul.ULError.OPEN_CONNECTION:
-                        readings.append(None)
-                        failures += 1
                         failure_messages.append(f"ch{ch}: Open Connection")
                     else:
-                        readings.append(None)
-                        failures += 1
                         failure_messages.append(f"ch{ch}: {ch_error}")
                 except Exception as ch_error:
                     readings.append(None)
@@ -165,13 +183,13 @@ class MCCThermocouple:
                 return readings
 
             self.simulation_mode = False
-            self.last_error = "All channels returned None."
-            self._log_once(self.last_error + " Details: " + " | ".join(failure_messages))
-            return readings
+            self._next_retry = time.time() + 3.0
+            self._drop_link("All channels failed - link lost, will retry. " + " | ".join(failure_messages))
+            return [None] * len(channels)
 
         except Exception as e:
-            self.last_error = f"Error reading channels: {e}"
-            self._log_once(self.last_error)
+            self._next_retry = time.time() + 3.0
+            self._drop_link(f"Error reading channels: {e}")
             if not self.ever_had_real_data:
                 self.simulation_mode = True
                 return self._simulate(len(channels))
