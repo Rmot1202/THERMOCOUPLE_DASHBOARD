@@ -2,13 +2,11 @@ services:
   thermocouple-dashboard:
     build: .
     command: python -m appilcation.app
-    ports:
-      - "8050:8050"
-    volumes:
-      - ./recordings:/app/recordings
-      - ./profiles:/app/profiles
-      - ./thermocouple_config.json:/app/thermocouple_config.json
+    network_mode: host
     environment:
       - PYTHONUNBUFFERED=1
+      - STORAGE_PATH=/app/storage
+    volumes:
+      - ./storage:/app/storage
     container_name: thermocouple-dashboard
     restart: unless-stopped
