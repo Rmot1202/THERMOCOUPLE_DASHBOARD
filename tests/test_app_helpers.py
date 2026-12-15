@@ -87,6 +87,49 @@ def test_display_channel_labels_use_sensor_names():
     assert dash_app.display_channel_label(2) == "Outlet"
 
 
+def test_read_live_temps_returns_three_real_channels_or_empty_values(monkeypatch):
+    """Missing DAQ readings should stay missing instead of being simulated."""
+
+    monkeypatch.setattr(dash_app.hardware, "read_all_channels", lambda: [21.0, 22.0, 23.0, 24.0])
+    assert dash_app.read_live_temps() == [21.0, 22.0, 23.0]
+
+    monkeypatch.setattr(dash_app.hardware, "read_all_channels", lambda: [None, None, None])
+    assert dash_app.read_live_temps() == [None, None, None]
+
+
+def test_link_status_tracks_recent_real_data_and_blinks(monkeypatch):
+    """A recent real reading is connected; stale or missing readings are not."""
+
+    monkeypatch.setattr(dash_app.time, "time", lambda: 100.0)
+    monkeypatch.setattr(dash_app.hardware, "simulation_mode", False, raising=False)
+    monkeypatch.setattr(dash_app.hardware, "last_real_data_ts", 99.0)
+    assert dash_app.link_status(1) == ("Connected", "status-pill status-ok status-beat")
+    assert dash_app.link_status(2) == ("Connected", "status-pill status-ok")
+
+    monkeypatch.setattr(dash_app.hardware, "last_real_data_ts", 90.0)
+    assert dash_app.link_status(3) == ("Disconnected", "status-pill status-bad")
+
+    monkeypatch.setattr(dash_app.hardware, "simulation_mode", True, raising=False)
+    assert dash_app.link_status(4) == ("Simulation", "status-pill status-warn")
+
+
+def test_pwa_manifest_and_service_worker_are_served():
+    """Dash should expose its install manifest and root-scoped service worker."""
+
+    client = dash_app.server.test_client()
+    index_response = client.get("/")
+    manifest_response = client.get("/assets/manifest.json")
+    worker_response = client.get("/sw.js")
+
+    assert index_response.status_code == 200
+    assert b'href="/assets/manifest.json"' in index_response.data
+    assert b"navigator.serviceWorker.register('/sw.js')" in index_response.data
+    assert manifest_response.status_code == 200
+    assert manifest_response.get_json()["name"] == "Thermocouple Dashboard"
+    assert worker_response.status_code == 200
+    assert worker_response.mimetype == "application/javascript"
+
+
 def test_toggle_save_modal_respects_trigger(monkeypatch):
     """The save modal should respond to Dash's triggering control."""
 

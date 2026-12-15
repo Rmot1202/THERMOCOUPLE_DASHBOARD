@@ -226,6 +226,63 @@ def test_transport_read_failure_discards_connection_for_reconnect(monkeypatch):
     assert daq_device.released is True
 
 
+def test_repeated_open_connection_failures_discard_stale_handle(monkeypatch):
+    """Repeated open-input failures should eventually allow DAQ reconnection."""
+
+    hardware = _reload_hardware_with_fake_uldaq(monkeypatch)
+    hardware.ul.ULError = types.SimpleNamespace(OPEN_CONNECTION=85)
+
+    class FakeOpenConnectionError(RuntimeError):
+        error_code = hardware.ul.ULError.OPEN_CONNECTION
+
+    class FakeDevice:
+        def __init__(self):
+            self.disconnected = False
+            self.released = False
+
+        def is_connected(self):
+            return True
+
+        def disconnect(self):
+            self.disconnected = True
+
+        def release(self):
+            self.released = True
+
+    daq_device = FakeDevice()
+
+    def fail_read(channel, scale):
+        raise FakeOpenConnectionError("open thermocouple")
+
+    device = hardware.MCCThermocouple()
+    device.connected = True
+    device.device = daq_device
+    device.ai_device = types.SimpleNamespace(t_in=fail_read)
+
+    assert device.read_channels([0, 1, 2]) == [None, None, None]
+    assert device.connected is True
+    assert daq_device.released is False
+    assert device.read_channels([0, 1, 2]) == [None, None, None]
+    assert device.connected is True
+    assert device.read_channels([0, 1, 2]) == [None, None, None]
+    assert device.connected is False
+    assert daq_device.disconnected is True
+    assert daq_device.released is True
+
+    reconnect_calls = []
+
+    def reconnect():
+        reconnect_calls.append(True)
+        device.connected = True
+        device.device = object()
+        device.ai_device = types.SimpleNamespace(t_in=lambda _channel, _scale: 25.0)
+        return True
+
+    monkeypatch.setattr(device, "connect", reconnect)
+    assert device.read_channels([2]) == [25.0]
+    assert reconnect_calls == [True]
+
+
 def test_unclassified_all_channel_failure_discards_stale_connection(monkeypatch):
     """An unclassified driver failure must not leave a dead DAQ marked connected."""
 

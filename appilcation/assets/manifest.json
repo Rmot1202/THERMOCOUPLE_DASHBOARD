@@ -1,0 +1,17 @@
+{
+  "name": "Thermocouple Dashboard",
+  "short_name": "Thermocouple",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f6fb",
+  "theme_color": "#111827",
+  "icons": [
+    {
+      "src": "/assets/dashboard-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

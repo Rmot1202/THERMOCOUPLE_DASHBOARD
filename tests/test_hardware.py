@@ -32,9 +32,8 @@ def test_basic_connection(device):
     """Test basic device connection."""
     print_header("STEP 1: Device Connection Test")
     
-    device_info = device.get_device_info()
-    print_status("ℹ", f"Device IP: {device_info['device_ip']}")
-    print_status("ℹ", f"Board Number: {device_info['board_num']}")
+    print_status("ℹ", f"Device IP: {device.device_ip}")
+    print_status("ℹ", f"Board Number: {device.board_num}")
     
     print("\nAttempting connection...")
     assert device.connect()

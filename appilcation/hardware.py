@@ -38,6 +38,7 @@ class MCCThermocouple:
         self.last_error = None
         self._last_logged_error = None
         self._last_connect_attempt_ts = None
+        self._consecutive_open_connection_failures = 0
         self.ever_had_real_data = False
         self.last_real_data_ts = None
         self.thermocouple_type_name = "R"
@@ -128,6 +129,7 @@ class MCCThermocouple:
         self.device = None
         self.ai_device = None
         self.connected = False
+        self._consecutive_open_connection_failures = 0
         try:
             if device is not None and device.is_connected():
                 device.disconnect()
@@ -239,12 +241,22 @@ class MCCThermocouple:
             all_failures_are_open_connections = (
                 all_channels_failed and open_connection_failures == failures
             )
+            if all_failures_are_open_connections:
+                self._consecutive_open_connection_failures += 1
+            else:
+                self._consecutive_open_connection_failures = 0
+
             if transport_failed or (
-                all_channels_failed and not all_failures_are_open_connections
+                all_channels_failed
+                and (
+                    not all_failures_are_open_connections
+                    or self._consecutive_open_connection_failures >= 3
+                )
             ):
                 self._discard_connection()
 
             if any(v is not None for v in readings):
+                self._consecutive_open_connection_failures = 0
                 self._mark_real_data()
                 if failures > 0:
                     self.last_error = f"Partial read failure on {failures} channel(s)."

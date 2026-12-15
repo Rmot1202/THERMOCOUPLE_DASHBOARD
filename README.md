@@ -81,6 +81,13 @@ Then open:
 http://localhost:8050/
 ```
 
+### Install as a browser app
+
+The dashboard includes a web app manifest and service worker. Open it over HTTPS
+in Chrome or Edge to install it from the browser's install control. For local
+development, `http://localhost:8050/` is also treated as a secure context.
+When using a Pi hostname, configure an HTTPS reverse proxy before installing.
+
 ### Linux Service with Gunicorn
 
 A common production-style launch command is:

@@ -1,6 +1,7 @@
 """Regression tests for Dash callbacks with file-writing side effects."""
 
 import json
+import time
 import types
 from pathlib import Path
 
@@ -49,6 +50,7 @@ def test_update_temps_writes_recording_and_marks_receiving(monkeypatch, tmp_path
     temp_data = [12.3, 13.4, 14.5]
     monkeypatch.setattr(dash_app, "read_live_temps", lambda: temp_data)
     monkeypatch.setattr(dash_app, "RECORDINGS_DIR", tmp_path)
+    monkeypatch.setattr(dash_app.hardware, "last_real_data_ts", time.time())
     dash_app.hardware.connected = True
 
     existing_store = {"times": [], "ch0": [], "ch1": [], "ch2": []}
@@ -74,8 +76,8 @@ def test_update_temps_writes_recording_and_marks_receiving(monkeypatch, tmp_path
     assert temp2 != "--"
     assert rec_status == "Status: Recording"
     assert rec_file == "File: live_test.txt"
-    assert status_text == "Receiving"
-    assert status_class == "status-pill status-ok status-pulse"
+    assert status_text == "Connected"
+    assert status_class == "status-pill status-ok status-beat"
     assert updated_rec_data["active"] is True
     assert updated_rec_data["filename"] == "live_test.txt"
     assert (tmp_path / "live_test.txt").exists()

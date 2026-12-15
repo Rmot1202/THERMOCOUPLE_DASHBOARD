@@ -7,6 +7,7 @@ temperature logs.
 
 import os
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import dash
 from dash import dcc, html, Input, Output, State, ctx, clientside_callback
 import dash_bootstrap_components as dbc
 from dash.exceptions import PreventUpdate
+from flask import send_from_directory
 import plotly.graph_objects as go
 
 try:
@@ -59,6 +61,26 @@ app = dash.Dash(
 )
 app.title = "Thermocouple Dashboard"
 server = app.server
+
+app.index_string = """<!DOCTYPE html>
+<html><head>{%metas%}<title>{%title%}</title>
+<link rel="manifest" href="/assets/manifest.json">
+<meta name="theme-color" content="#111827">
+{%favicon%}{%css%}</head>
+<body>{%app_entry%}
+<footer>{%config%}{%scripts%}{%renderer%}</footer>
+<script>if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js');}</script>
+</body></html>"""
+
+
+@server.route("/sw.js")
+def sw():
+    return send_from_directory(
+        os.path.join(os.path.dirname(__file__), "assets"),
+        "sw.js",
+        mimetype="application/javascript",
+    )
+
 
 hardware = MCCThermocouple(device_ip=DEVICE_IP)
 
@@ -133,9 +155,8 @@ def unique_fractional_second(now_dt, last_ts):
 
 
 def read_live_temps():
-    channels = list(DISPLAY_CHANNELS[:3])
-    temps = hardware.read_channels(channels)
-    return (temps + [None, None, None])[:3]
+    temps = hardware.read_all_channels()
+    return (list(temps[:3]) + [None, None, None])[:3] if temps else [None, None, None]
     
 
 
@@ -213,6 +234,20 @@ def make_figure(store, cfg):
 
 
 loaded_cfg = load_config()
+
+
+def link_status(n):
+    if getattr(hardware, "simulation_mode", False):
+        return "Simulation", "status-pill status-warn"
+
+    ts = hardware.last_real_data_ts
+    period = 1.0 / max(0.1, float(loaded_cfg.get("sampling_frequency", 1.0)))
+    if ts is None or time.time() - ts > 3 * period + 2:
+        return "Disconnected", "status-pill status-bad"
+
+    beat = " status-beat" if n % 2 else ""
+    return "Connected", "status-pill status-ok" + beat
+
 
 app.layout = html.Div(
     id="app-root",
@@ -985,16 +1020,7 @@ def update_temps(n, furnace, setpoint, lower, upper, y_min, y_max, sampling, sto
     fig = make_figure(new_store, live_cfg)
 
     has_live_data = any(v is not None for v in safe_temps)
-
-    if hardware.connected and has_live_data:
-        status_text = "Receiving"
-        status_class = "status-pill status-ok status-pulse"
-    elif hardware.connected:
-        status_text = "Connected"
-        status_class = "status-pill status-ok"
-    else:
-        status_text = "Disconnected"
-        status_class = "status-pill status-warn"
+    status_text, status_class = link_status(n)
 
     footer_info = (
         f"Board {hardware.board_num} • IP {hardware.device_ip or 'local'}"
