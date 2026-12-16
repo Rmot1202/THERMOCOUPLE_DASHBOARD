@@ -89,8 +89,10 @@ input:focus{
   padding:8px 12px;border-radius:999px;font-size:12px;font-weight:600;
   border:1px solid transparent;
 }
-.status-ok{background:#ecfdf5;color:#047857;border-color:#bbf7d0}
+.status-ok{background:#16a34a;color:#fff;border-color:#15803d}
+.status-ok.status-beat{background:#4ade80;color:#14532d}
 .status-warn{background:#fff7ed;color:#b45309;border-color:#fed7aa}
+.status-bad{background:#dc2626;color:#fff;border-color:#b91c1c}
 .clock{font-size:12px;color:var(--muted);min-width:72px;text-align:right;font-variant-numeric:tabular-nums}
 
 .ccam-hero{

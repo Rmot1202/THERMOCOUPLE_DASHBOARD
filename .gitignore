@@ -23,6 +23,7 @@ share/python-wheels/
 MANIFEST
 env/
 ENV/
+venv/
 env.bak/
 venv.bak/
 .DS_Store

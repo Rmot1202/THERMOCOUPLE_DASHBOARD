@@ -101,6 +101,19 @@ docker-compose up --build
 
 Then access the app according to your compose configuration.
 
+### Install as a browser app
+
+The dashboard includes a web app manifest and service worker. Open it over HTTPS
+in Chrome or Edge to install it from the browser's install control. For local
+development, `http://localhost:8050/` is also treated as a secure context. The
+Pi needs an HTTPS reverse proxy or trusted Tailscale certificate.
+
+### GitLab CI and Pi deployment
+
+The protected `main` branch runs tests and deploys through a project-specific
+GitLab Runner on Camp-U24-Pi5. See [the runner setup guide](./docs/GITLAB_RUNNER_SETUP.md)
+before enabling deployment.
+
 ## Configuration
 
 The app loads defaults from `appilcation/config.py` and stores runtime configuration in JSON files under `storage/profiles/`. [file:480]

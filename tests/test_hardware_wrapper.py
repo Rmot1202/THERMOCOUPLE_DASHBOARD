@@ -1,134 +1,144 @@
-"""Regression tests for the MCC hardware wrapper and simulation fallback."""
+"""Unit tests for the uldaq-based MCC hardware wrapper."""
 
-import builtins
 import importlib
 import sys
 import types
 
-import pytest
+
+class FakeULException(Exception):
+    def __init__(self, message, error_code=None):
+        super().__init__(message)
+        self.error_code = error_code
 
 
-def _reload_hardware_with_fake_mcculw(monkeypatch, include_ul=True, t_in_impl=None):
-    """Reload the hardware module with a controlled fake MCC package."""
+class FakeAIConfig:
+    def set_chan_type(self, channel, channel_type):
+        pass
 
-    fake_mcculw = types.ModuleType("mcculw")
-    fake_enums = types.SimpleNamespace(TempScale=types.SimpleNamespace(CELSIUS="CELSIUS"))
-    fake_mcculw.enums = fake_enums
-    fake_mcculw.__path__ = []
+    def set_chan_tc_type(self, channel, thermocouple_type):
+        pass
 
-    if include_ul:
-        class FakeUL:
-            """Minimal stand-in for the MCC UL temperature API."""
 
-            def __init__(self, t_in_impl):
-                """Store the channel read implementation."""
+class FakeAIInfo:
+    def get_num_chans(self):
+        return 8
 
-                self._t_in_impl = t_in_impl
 
-            def t_in(self, board_num, channel, scale):
-                """Return or compute a fake thermocouple reading."""
+class FakeAIDevice:
+    def __init__(self, read_impl):
+        self.read_impl = read_impl
 
-                if callable(self._t_in_impl):
-                    return self._t_in_impl(board_num, channel, scale)
-                return self._t_in_impl
+    def get_config(self):
+        return FakeAIConfig()
 
-        fake_ul_module = types.ModuleType("mcculw.ul")
-        fake_ul_module.t_in = FakeUL(t_in_impl).t_in
-        fake_mcculw.ul = fake_ul_module
-        monkeypatch.setitem(sys.modules, "mcculw.ul", fake_ul_module)
-    else:
-        original_import = builtins.__import__
+    def get_info(self):
+        return FakeAIInfo()
 
-        def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
-            """Raise the same import error as a missing MCC UL module."""
+    def t_in(self, channel, scale):
+        return self.read_impl(channel, scale)
 
-            if name == "mcculw" and "ul" in fromlist:
-                raise ImportError("No module named 'mcculw.ul'")
-            return original_import(name, globals, locals, fromlist, level)
 
-        monkeypatch.setattr(builtins, "__import__", fake_import)
+class FakeDaqDevice:
+    def __init__(self, read_impl):
+        self.ai_device = FakeAIDevice(read_impl)
+        self.connected = False
+        self.released = False
 
-    monkeypatch.setitem(sys.modules, "mcculw", fake_mcculw)
-    monkeypatch.setitem(sys.modules, "mcculw.enums", fake_enums)
+    def connect(self, connection_code):
+        self.connected = True
+
+    def get_ai_device(self):
+        return self.ai_device
+
+    def is_connected(self):
+        return self.connected
+
+    def disconnect(self):
+        self.connected = False
+
+    def release(self):
+        self.released = True
+
+
+def _reload_hardware(monkeypatch, devices):
+    """Load the hardware module against fake uldaq devices."""
+
+    fake_uldaq = types.ModuleType("uldaq")
+    fake_uldaq.TempScale = types.SimpleNamespace(CELSIUS="CELSIUS")
+    fake_uldaq.TcType = types.SimpleNamespace(R="R")
+    fake_uldaq.AiChanType = types.SimpleNamespace(TC="TC")
+    fake_uldaq.ULException = FakeULException
+    fake_uldaq.ULError = types.SimpleNamespace(OPEN_CONNECTION=1)
+    fake_uldaq.get_net_daq_device_descriptor = lambda *args: "fake descriptor"
+    fake_uldaq.DaqDevice = lambda descriptor: devices.pop(0)
+    monkeypatch.setitem(sys.modules, "uldaq", fake_uldaq)
 
     if "appilcation.hardware" in sys.modules:
-        del sys.modules["appilcation.hardware"]
-    import appilcation.hardware as hardware
+        module = importlib.reload(sys.modules["appilcation.hardware"])
+    else:
+        module = importlib.import_module("appilcation.hardware")
+    return module
 
-    return importlib.reload(hardware)
 
+def test_missing_uldaq_enters_initial_simulation_mode(monkeypatch):
+    """Without the MCC library, initial readings use simulation mode."""
 
-def test_connect_falls_back_to_simulation_when_library_missing(monkeypatch):
-    """A missing MCC library should put the device in simulation mode."""
+    monkeypatch.setitem(sys.modules, "uldaq", None)
+    if "appilcation.hardware" in sys.modules:
+        module = importlib.reload(sys.modules["appilcation.hardware"])
+    else:
+        module = importlib.import_module("appilcation.hardware")
+    device = module.MCCThermocouple()
 
-    hardware = _reload_hardware_with_fake_mcculw(monkeypatch, include_ul=False)
-
-    device = hardware.MCCThermocouple(device_ip="192.168.1.100")
-
-    assert device.ul is None
     assert device.connect() is False
     assert device.simulation_mode is True
-    assert "simulation" in device.last_error.lower()
+    assert len(device.read_channels([0, 1, 2])) == 3
 
 
-def test_connect_succeeds_with_fake_mcculw(monkeypatch):
-    """A fake MCC library should allow a successful connection."""
+def test_read_channels_preserves_real_values_and_marks_first_real_data(monkeypatch):
+    """Successful DAQ readings are returned and timestamped as real data."""
 
-    hardware = _reload_hardware_with_fake_mcculw(monkeypatch, include_ul=True, t_in_impl=20.0)
+    device = FakeDaqDevice(
+        lambda channel, scale: -10.5 if channel == 0 else float(channel * 2)
+    )
+    module = _reload_hardware(monkeypatch, [device])
+    hardware = module.MCCThermocouple()
 
-    device = hardware.MCCThermocouple(device_ip="192.168.1.101")
-    assert device.connect() is True
-    assert device.connected is True
-    assert device.simulation_mode is False
-    assert device.last_error is None
-
-
-def test_read_channels_returns_real_values_and_accepts_negative(monkeypatch):
-    """Hardware reads should preserve real channel values, including negatives."""
-
-    def fake_t_in(board, channel, scale):
-        """Return deterministic fake temperatures per channel."""
-
-        return -10.5 if channel == 0 else float(channel * 2)
-
-    hardware = _reload_hardware_with_fake_mcculw(monkeypatch, include_ul=True, t_in_impl=fake_t_in)
-    device = hardware.MCCThermocouple()
-    device.connect()
-
-    temperatures = device.read_channels([0, 1, 2])
-
-    assert temperatures == [-10.5, 2.0, 4.0]
-    assert device.simulation_mode is False
-    assert device.last_error is None
+    assert hardware.connect() is True
+    assert hardware.read_channels([0, 1, 2]) == [-10.5, 2.0, 4.0]
+    assert hardware.ever_had_real_data is True
+    assert hardware.last_real_data_ts is not None
+    assert hardware.simulation_mode is False
 
 
-def test_read_channels_falls_back_to_simulation_on_all_errors(monkeypatch):
-    """All channel read failures should switch to simulated data."""
+def test_read_failure_returns_missing_values_then_reconnects(monkeypatch):
+    """After real data, a failed link returns null readings and retries."""
 
-    def failing_t_in(board, channel, scale):
-        """Raise a hardware-like error for every channel read."""
+    clock = [100.0]
 
-        raise RuntimeError(f"hardware failure on channel {channel}")
+    def failing_read(channel, scale):
+        if clock[0] >= 101.0:
+            raise FakeULException("DAQ connection failed", error_code=2)
+        return 20.0 + channel
 
-    hardware = _reload_hardware_with_fake_mcculw(monkeypatch, include_ul=True, t_in_impl=failing_t_in)
-    device = hardware.MCCThermocouple()
-    device.connect()
+    devices = [
+        FakeDaqDevice(failing_read),
+        FakeDaqDevice(lambda channel, scale: 25.0 + channel),
+    ]
+    module = _reload_hardware(monkeypatch, devices)
+    monkeypatch.setattr(module.time, "time", lambda: clock[0])
+    hardware = module.MCCThermocouple()
 
-    temps = device.read_channels([0, 1, 2])
+    assert hardware.connect() is True
+    assert hardware.read_channels([0]) == [20.0]
+    clock[0] = 101.0
+    assert hardware.read_channels([0]) == [None]
+    assert hardware.connected is False
 
-    assert len(temps) == 3
-    assert all(isinstance(value, float) for value in temps)
-    assert device.simulation_mode is True
-    assert "all hardware channel reads failed" in device.last_error.lower()
+    clock[0] = 102.0
+    assert hardware.read_channels([0]) == [None]
+    assert hardware.connected is False
 
-
-def test_disconnect_sets_simulation_mode(monkeypatch):
-    """Disconnecting should clear the connection and enable simulation."""
-
-    hardware = _reload_hardware_with_fake_mcculw(monkeypatch, include_ul=True, t_in_impl=20.0)
-    device = hardware.MCCThermocouple()
-    device.connect()
-
-    assert device.disconnect() is True
-    assert device.connected is False
-    assert device.simulation_mode is True
+    clock[0] = 104.0
+    assert hardware.read_channels([0]) == [25.0]
+    assert hardware.connected is True

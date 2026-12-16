@@ -1,6 +1,7 @@
 """Regression tests for Dash helper functions and profile callbacks."""
 
 import json
+import time
 import types
 
 import pytest
@@ -51,6 +52,53 @@ def test_build_live_cfg_defaults_non_numeric_furnace():
     assert cfg["furnace_number"] == dash_app.DEFAULT_CONFIG["furnace_number"]
 
 
+def test_read_live_temps_does_not_fake_data_after_real_read(monkeypatch):
+    """Only initial simulation mode may display simulated temperature values."""
+
+    monkeypatch.setattr(dash_app.hardware, "read_all_channels", lambda: [None] * 8)
+    monkeypatch.setattr(dash_app.hardware, "simulation_mode", False)
+    monkeypatch.setattr(dash_app.hardware, "ever_had_real_data", True)
+    assert dash_app.read_live_temps() == [None, None, None]
+
+    monkeypatch.setattr(dash_app.hardware, "simulation_mode", True)
+    monkeypatch.setattr(dash_app.hardware, "ever_had_real_data", False)
+    monkeypatch.setattr(dash_app, "simulate_values", lambda count: [70.0] * count)
+    assert dash_app.read_live_temps() == [70.0, 70.0, 70.0]
+
+
+def test_link_status_tracks_recent_real_data_and_disconnect(monkeypatch):
+    """Status is green and alternating for fresh data, red for stale data."""
+
+    monkeypatch.setattr(dash_app.time, "time", lambda: 100.0)
+    monkeypatch.setattr(dash_app.hardware, "simulation_mode", False)
+    monkeypatch.setattr(dash_app.hardware, "last_real_data_ts", 99.0)
+    assert dash_app.link_status(1) == ("Connected", "status-pill status-ok status-beat")
+    assert dash_app.link_status(2) == ("Connected", "status-pill status-ok")
+
+    monkeypatch.setattr(dash_app.hardware, "last_real_data_ts", 97.0)
+    assert dash_app.link_status(3) == ("Disconnected", "status-pill status-bad")
+
+    monkeypatch.setattr(dash_app.hardware, "simulation_mode", True)
+    assert dash_app.link_status(4) == ("Simulation", "status-pill status-warn")
+
+
+def test_pwa_manifest_and_service_worker_are_served():
+    """The dashboard HTML links its manifest and registers the root worker."""
+
+    client = dash_app.server.test_client()
+    index_response = client.get("/")
+    manifest_response = client.get("/assets/manifest.json")
+    worker_response = client.get("/sw.js")
+
+    assert index_response.status_code == 200
+    assert b'href="/assets/manifest.json"' in index_response.data
+    assert b"navigator.serviceWorker.register('/sw.js')" in index_response.data
+    assert manifest_response.status_code == 200
+    assert manifest_response.get_json()["name"] == "Thermocouple Monitor"
+    assert worker_response.status_code == 200
+    assert worker_response.mimetype == "application/javascript"
+
+
 def test_make_figure_uses_store_data_and_y_axis_range():
     """The chart should reflect stored data and configured y-axis bounds."""
 
@@ -83,6 +131,7 @@ def test_load_selected_profile_returns_expected_config(tmp_path, monkeypatch):
     monkeypatch.setattr(dash_app, "PROFILES_DIR", tmp_path)
 
     test_data = {
+        "furnace_id": "4",
         "furnace_number": 4,
         "setpoint": 88.5,
         "lower_bound": 82.0,
@@ -96,7 +145,7 @@ def test_load_selected_profile_returns_expected_config(tmp_path, monkeypatch):
 
     outputs = dash_app.load_selected_profile(path.name)
 
-    assert outputs[0] == 4
+    assert outputs[0] == "4"
     assert outputs[1] == 88.5
     assert outputs[2] == 82.0
     assert outputs[3] == 92.0

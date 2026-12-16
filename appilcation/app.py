@@ -7,6 +7,7 @@ temperature logs.
 
 import os
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import dash
 from dash import dcc, html, Input, Output, State, clientside_callback, ctx
 import dash_bootstrap_components as dbc
 from dash.exceptions import PreventUpdate
+from flask import send_from_directory
 import plotly.graph_objects as go
 
 try:
@@ -57,6 +59,26 @@ app = dash.Dash(
 )
 app.title = "Thermocouple Dashboard"
 server = app.server
+
+app.index_string = """<!DOCTYPE html>
+<html><head>{%metas%}<title>{%title%}</title>
+<link rel="manifest" href="/assets/manifest.json">
+<meta name="theme-color" content="#111827">
+{%favicon%}{%css%}</head>
+<body>{%app_entry%}
+<footer>{%config%}{%scripts%}{%renderer%}</footer>
+<script>if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js');}</script>
+</body></html>"""
+
+
+@server.route("/sw.js")
+def sw():
+    return send_from_directory(
+        os.path.join(os.path.dirname(__file__), "assets"),
+        "sw.js",
+        mimetype="application/javascript",
+    )
+
 
 profile_manager = ProfileManager(str(PROFILES_DIR))
 hardware = MCCThermocouple(device_ip=DEVICE_IP)
@@ -135,28 +157,10 @@ def simulate_values(count=3):
         return [72.0 + random.uniform(-1.0, 1.0) + i * 2 for i in range(count)]
 
 def read_live_temps():
-    if not hardware.connected:
-        try:
-            hardware.connect()
-        except Exception:
-            pass
-
-    if hardware.connected:
-        all_temps = hardware.read_all_channels()
-    else:
-        all_temps = simulate_values(8)
-
-    if all_temps is None:
-        all_temps = simulate_values(8)
-
-    if any(v is not None for v in all_temps):
-        return [
-            all_temps[0] if len(all_temps) > 0 else None,
-            all_temps[1] if len(all_temps) > 1 else None,
-            all_temps[2] if len(all_temps) > 2 else None,
-        ]
-
-    return simulate_values(3)
+    temps = hardware.read_all_channels()
+    if hardware.simulation_mode and not hardware.ever_had_real_data:
+        return simulate_values(3)
+    return list(temps[:3]) if temps else [None, None, None]
     
 
 
@@ -233,6 +237,20 @@ def make_figure(store, cfg):
 
 
 loaded_cfg = load_config()
+
+
+def link_status(n):
+    if hardware.simulation_mode:
+        return "Simulation", "status-pill status-warn"
+
+    ts = hardware.last_real_data_ts
+    period = 1.0 / max(0.1, float(loaded_cfg.get("sampling_frequency", 1.0)))
+    if ts is None or time.time() - ts > 3 * period + 2:
+        return "Disconnected", "status-pill status-bad"
+
+    beat = " status-beat" if n % 2 else ""
+    return "Connected", "status-pill status-ok" + beat
+
 
 app.layout = html.Div(
     id="app-root",
@@ -867,14 +885,15 @@ def update_temps(n, furnace, setpoint, lower, upper, y_min, y_max, sampling, sto
     new_store = {"times": times, "ch0": ch0, "ch1": ch1, "ch2": ch2}
     fig = make_figure(new_store, live_cfg)
 
-    if getattr(hardware, "simulation_mode", False):
-        status_text = "Simulation / MCC board not detected"
-        status_class = "status-pill status-warn"
+    status_text, status_class = link_status(n)
+
+    if hardware.simulation_mode:
         banner_text = "Simulation mode — live MCC hardware not detected"
         banner_class = "data-mode-banner data-mode-sim"
+    elif status_text == "Disconnected":
+        banner_text = "DAQ disconnected — waiting for live data"
+        banner_class = "data-mode-banner data-mode-sim"
     else:
-        status_text = "Connected"
-        status_class = "status-pill status-ok"
         banner_text = "Live hardware data"
         banner_class = "data-mode-banner data-mode-live"
 

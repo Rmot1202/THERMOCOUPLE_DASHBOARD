@@ -1,0 +1,79 @@
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - when: never
+
+stages:
+  - test
+  - deploy
+
+variables:
+  DASHBOARD_URL: "https://10.0.20.21/"
+  LOCAL_DASHBOARD_URL: "http://127.0.0.1:8050/"
+
+test:
+  stage: test
+  tags:
+    - camp-u24-pi5
+  script:
+    - |
+      set -euo pipefail
+
+      venv_dir="$(mktemp -d "$CI_BUILDS_DIR/thermocouple-test-${CI_PIPELINE_ID}.XXXXXX")"
+      case "$venv_dir" in
+        "$CI_BUILDS_DIR"/thermocouple-test-"$CI_PIPELINE_ID".*)
+          trap 'rm -rf -- "$venv_dir"' EXIT
+          ;;
+        *)
+          echo "Refusing to remove unexpected path: $venv_dir" >&2
+          exit 1
+          ;;
+      esac
+
+      python3 -m venv "$venv_dir"
+      "$venv_dir/bin/python" -m pip install --disable-pip-version-check --upgrade pip
+      "$venv_dir/bin/python" -m pip install --disable-pip-version-check -r requirements.txt pytest
+      "$venv_dir/bin/python" -m pytest -q tests --ignore=tests/test_hardware.py
+
+deploy:
+  stage: deploy
+  needs:
+    - test
+  tags:
+    - camp-u24-pi5
+  resource_group: thermocouple-dashboard-production
+  environment:
+    name: production
+    url: https://10.0.20.21/
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+  script:
+    - |
+      set -euo pipefail
+
+      deploy_script="/usr/local/sbin/deploy-thermocouple-dashboard"
+      if [[ ! -x "$deploy_script" ]]; then
+        echo "Deployment script is missing or not executable: $deploy_script" >&2
+        exit 1
+      fi
+
+      sudo -n "$deploy_script" "$CI_PROJECT_DIR"
+
+      for attempt in {1..12}; do
+        echo "Smoke test attempt $attempt/12: $DASHBOARD_URL"
+        if curl --fail --insecure --silent --show-error \
+          --connect-timeout 5 --max-time 10 "$DASHBOARD_URL" >/dev/null; then
+          echo "Dashboard responded at $DASHBOARD_URL"
+          exit 0
+        fi
+        sleep 5
+      done
+
+      echo "Dashboard did not respond at $DASHBOARD_URL" >&2
+      if curl --fail --silent --show-error --connect-timeout 5 --max-time 10 \
+        "$LOCAL_DASHBOARD_URL" >/dev/null; then
+        echo "Dashboard responds locally at $LOCAL_DASHBOARD_URL" >&2
+      else
+        echo "Dashboard did not respond locally at $LOCAL_DASHBOARD_URL" >&2
+      fi
+      exit 1
